@@ -3,14 +3,12 @@ var express = require('express');
 var compression = require('compression');
 var cors = require('cors');
 var fileUpload = require('express-fileupload');
-var url = require('url');
 var lodash = require('lodash');
 var fs = require('fs');
 var util = require('util');
 var crypto = require('crypto');
 var chokidar = require('chokidar');
 var jsonwebtoken = require('jsonwebtoken');
-var uuid = require('uuid');
 var http = require('http');
 var https = require('https');
 var path = require('path');
@@ -24,7 +22,6 @@ var ClusterMessages = require('cluster-messages');
 var log4js = require('log4js');
 var promises = require('node:fs/promises');
 var pathToRegexp = require('path-to-regexp');
-var moment = require('moment');
 var fqlParser = require('@landra_sistemas/fql-parser');
 var Knex = require('knex');
 var net = require('net');
@@ -34,37 +31,17 @@ var helpers = require('yargs/helpers');
 
 function _interopDefaultLegacy (e) { return e && typeof e === 'object' && 'default' in e ? e : { 'default': e }; }
 
-function _interopNamespace(e) {
-    if (e && e.__esModule) return e;
-    var n = Object.create(null);
-    if (e) {
-        Object.keys(e).forEach(function (k) {
-            if (k !== 'default') {
-                var d = Object.getOwnPropertyDescriptor(e, k);
-                Object.defineProperty(n, k, d.get ? d : {
-                    enumerable: true,
-                    get: function () { return e[k]; }
-                });
-            }
-        });
-    }
-    n["default"] = e;
-    return n;
-}
-
 var helmet__default = /*#__PURE__*/_interopDefaultLegacy(helmet);
 var express__default = /*#__PURE__*/_interopDefaultLegacy(express);
 var compression__default = /*#__PURE__*/_interopDefaultLegacy(compression);
 var cors__default = /*#__PURE__*/_interopDefaultLegacy(cors);
 var fileUpload__default = /*#__PURE__*/_interopDefaultLegacy(fileUpload);
-var url__default = /*#__PURE__*/_interopDefaultLegacy(url);
 var lodash__default = /*#__PURE__*/_interopDefaultLegacy(lodash);
 var fs__default = /*#__PURE__*/_interopDefaultLegacy(fs);
 var util__default = /*#__PURE__*/_interopDefaultLegacy(util);
 var crypto__default = /*#__PURE__*/_interopDefaultLegacy(crypto);
 var chokidar__default = /*#__PURE__*/_interopDefaultLegacy(chokidar);
 var jsonwebtoken__default = /*#__PURE__*/_interopDefaultLegacy(jsonwebtoken);
-var uuid__namespace = /*#__PURE__*/_interopNamespace(uuid);
 var http__default = /*#__PURE__*/_interopDefaultLegacy(http);
 var https__default = /*#__PURE__*/_interopDefaultLegacy(https);
 var path__default = /*#__PURE__*/_interopDefaultLegacy(path);
@@ -72,7 +49,6 @@ var cluster__default = /*#__PURE__*/_interopDefaultLegacy(cluster);
 var os__default = /*#__PURE__*/_interopDefaultLegacy(os);
 var ClusterMessages__default = /*#__PURE__*/_interopDefaultLegacy(ClusterMessages);
 var log4js__default = /*#__PURE__*/_interopDefaultLegacy(log4js);
-var moment__default = /*#__PURE__*/_interopDefaultLegacy(moment);
 var Knex__default = /*#__PURE__*/_interopDefaultLegacy(Knex);
 var net__default = /*#__PURE__*/_interopDefaultLegacy(net);
 var repl__default = /*#__PURE__*/_interopDefaultLegacy(repl);
@@ -337,7 +313,9 @@ class I18nLoader {
       this.currentDataFlat = {};
     }
     const file = process.cwd() + "/i18n/lang_" + lang + ".json";
-    if (!this.disableWatchers) {
+
+    // Un vigilante por idioma y solo si el fichero existe: si no, cada load() de un idioma inexistente dejaba uno vivo
+    if (!this.disableWatchers && !this.watcher[lang] && fs__default["default"].existsSync(file)) {
       // Initialize watcher.
       this.watcher[lang] = chokidar__default["default"].watch(file, {
         ignored: /(^|[/\\])\../,
@@ -380,11 +358,11 @@ class I18nLoader {
   async translate(key, lang) {
     if (!lang) lang = process.env.DEFAULT_LANG;
     if (this.currentDataFlat && this.currentDataFlat[lang] && this.currentDataFlat[lang][key]) {
-      return this.currentData[lang][key];
+      return this.currentDataFlat[lang][key];
     }
     if (!this.currentDataFlat || !this.currentDataFlat[lang]) {
       await this.load(lang);
-      if (this.currentDataFlat && this.currentDataFlat[lang] && this.currentDataFlat[key]) {
+      if (this.currentDataFlat && this.currentDataFlat[lang] && this.currentDataFlat[lang][key]) {
         return this.currentDataFlat[lang][key];
       }
     }
@@ -420,15 +398,15 @@ class TokenGenerator {
   sign(payload) {
     const jwtSignOptions = {
       ...this.options,
-      jwtid: uuid__namespace.v4()
+      jwtid: crypto__default["default"].randomUUID()
     };
     return jsonwebtoken__default["default"].sign(payload, this.privateKey, jwtSignOptions);
   }
   verify(token) {
-    return jsonwebtoken__default["default"].verify(token, this.privateKey, this.options);
+    return jsonwebtoken__default["default"].verify(token, this.privateKey, this.verifyOptions());
   }
   refresh(token) {
-    const payload = jsonwebtoken__default["default"].verify(token, this.privateKey, this.options);
+    const payload = jsonwebtoken__default["default"].verify(token, this.privateKey, this.verifyOptions());
     delete payload.sub;
     delete payload.iss;
     delete payload.aud;
@@ -438,12 +416,37 @@ class TokenGenerator {
     delete payload.jti; //We are generating a new token, if you are using jwtid during signing, pass it in refreshOptions
     const jwtSignOptions = {
       ...this.options,
-      jwtid: uuid__namespace.v4()
+      jwtid: crypto__default["default"].randomUUID()
     };
     // The first signing converted all needed options into claims, they are already in the payload
     return jsonwebtoken__default["default"].sign(payload, this.privateKey, jwtSignOptions);
   }
+
+  /**
+   * Opciones de verificación: sin `algorithms`, jsonwebtoken acepta cualquier algoritmo HMAC con un secreto.
+   */
+  verifyOptions() {
+    const {
+      algorithm,
+      expiresIn,
+      ...options
+    } = this.options || {};
+    return algorithm ? {
+      ...options,
+      algorithms: [algorithm]
+    } : options;
+  }
 }
+
+// true activa el middleware con sus opciones por defecto; un objeto se pasa como opciones
+const middlewareOptions = (value, defaults) => lodash__default["default"].isObject(value) ? {
+  ...defaults,
+  ...value
+} : defaults;
+const SENSITIVE_KEY = /pass|secret|token/i;
+
+// Errores de base de datos (pg, mysql, sqlite): knex antepone la consulta SQL al mensaje
+const isDatabaseError = err => typeof (err == null ? void 0 : err.code) === "string" && (err.severity !== undefined || err.routine !== undefined || /^(SQLITE_|ER_)/.test(err.code));
 
 /**
  * Clase servidor encargada de configurar las rutas.
@@ -513,17 +516,17 @@ class Server {
     }
     if (config && config.json) {
       //mount json form parser
-      this.app.use(express__default["default"].json());
+      this.app.use(express__default["default"].json(middlewareOptions(config.json)));
     }
     if (config && config.urlencoded) {
       //mount query string parser
-      this.app.use(express__default["default"].urlencoded({
+      this.app.use(express__default["default"].urlencoded(middlewareOptions(config.urlencoded, {
         extended: true
-      }));
+      })));
     }
     if (config && config.compression) {
       // compress responses
-      this.app.use(compression__default["default"]());
+      this.app.use(compression__default["default"](middlewareOptions(config.compression)));
     }
     if (config && config.cors) {
       //Enable cors to allow external references
@@ -532,7 +535,7 @@ class Server {
     }
     if (config && config.fileupload) {
       // upload middleware
-      this.app.use(fileUpload__default["default"]());
+      this.app.use(fileUpload__default["default"](middlewareOptions(config.fileupload)));
     }
     if (this.statics) {
       //add static paths
@@ -546,11 +549,11 @@ class Server {
       this.app.use((request, response, next) => {
         request.requestTime = Date.now();
         response.on("finish", () => {
-          let pathname = url__default["default"].parse(request.url).pathname;
+          let pathname = new URL(request.url, "http://localhost").pathname;
           let end = Date.now() - request.requestTime;
           let user = request && request.session && request.session.user_id || "";
           console.debug("APIRequest[" + process.pid + "]::. [" + request.method + "] (user:" + user + ")  " + pathname + " |-> took: " + end + " ms");
-          console.debug(JSON.stringify(request.body));
+          console.debug(JSON.stringify(request.body, (key, value) => SENSITIVE_KEY.test(key) ? "***" : value));
         });
         next();
       });
@@ -650,11 +653,15 @@ class Server {
   errorHandler() {
     // error handler
     this.app.use((err, req, res, next) => {
+      let status = Number((err == null ? void 0 : err.status) || (err == null ? void 0 : err.statusCode));
+      if (!Number.isInteger(status) || status < 400 || status > 599) {
+        status = (err == null ? void 0 : err.name) === "ValidationError" ? 400 : 500;
+      }
       let jsRes = new JsonResponse();
       jsRes.success = false;
-      jsRes.message = err.message; //!FIXME protect error displaying in REST Responses
+      jsRes.message = status === 500 && isDatabaseError(err) ? "Database error" : err == null ? void 0 : err.message;
       console.error(err);
-      res.status(500).json(jsRes.toJson());
+      res.status(status).json(jsRes.toJson());
     });
   }
 }
@@ -739,7 +746,7 @@ class ClusterServer extends events.EventEmitter {
       let messages = new ClusterMessages__default["default"]();
       messages.on("event", (msg, callback) => {
         if (msg && msg.event) {
-          if (process.env.DEBUG_EVENTS == true) {
+          if (process.env.DEBUG_EVENTS === "true") {
             console.debug(`Received '${msg.event}' from ${msg.props.owner} at Master`);
           }
           //Desencadenar en el proceso principal tambien
@@ -747,11 +754,9 @@ class ClusterServer extends events.EventEmitter {
         }
       });
 
-      //Count the machine's CPUs
-      const cpuCount = os__default["default"].cpus().length;
-
-      //Create a worker for each CPU
-      for (let idx = 0; idx < cpuCount; idx += 1) {
+      //One worker per CPU unless CLUSTER_WORKERS says otherwise (in containers os.cpus() reports the host CPUs)
+      const workerCount = parseInt(process.env.CLUSTER_WORKERS, 10) > 0 ? parseInt(process.env.CLUSTER_WORKERS, 10) : os__default["default"].cpus().length;
+      for (let idx = 0; idx < workerCount; idx += 1) {
         this.initWorker();
       }
 
@@ -788,9 +793,6 @@ class ClusterServer extends events.EventEmitter {
     this.configureSocketIO(server);
     await this.server.initialize();
     if (this.server.beforeListen) await this.server.beforeListen();
-    //listen on provided ports
-    server.listen(this.server.port);
-    if (this.server.afterListen) await this.server.afterListen();
 
     //add error handler
     server.on("error", err => {
@@ -801,17 +803,21 @@ class ClusterServer extends events.EventEmitter {
       console.log("Server Worker running on port: " + this.port + "!");
       this.emit("listening", this.port);
     });
+
+    //listen on provided ports; afterListen runs once the server is actually listening
+    await new Promise(resolve => server.listen(this.server.port, resolve));
+    if (this.server.afterListen) await this.server.afterListen();
     if (process.env.SSL && process.env.SSL == "true") {
-      if (!process.env.SSL_KEY || !process.env.SSL_CERT || !process.env.SSL_PASS) {
-        console.error("Invalid SSL configuration. SLL_KEY, SSL_CERT and SSL_PASS needed");
-        process.exit(0);
+      if (!process.env.SSL_KEY || !process.env.SSL_CERT) {
+        console.error("Invalid SSL configuration. SSL_KEY and SSL_CERT needed (SSL_PASS if the key has a passphrase)");
+        process.exit(1);
       }
       var key = fs__default["default"].readFileSync(path__default["default"].resolve(process.cwd(), process.env.SSL_KEY || "key.pem"));
       var cert = fs__default["default"].readFileSync(path__default["default"].resolve(process.cwd(), process.env.SSL_CERT || "cert.pem"));
       var options = {
         key: key,
         cert: cert,
-        passphrase: process.env.SSL_PASS
+        passphrase: process.env.SSL_PASS || undefined
       };
       if (!process.env.SSL_PORT) {
         console.log("Using 3443 as ssl default port. Customize via env SSL_PORT.");
@@ -886,7 +892,7 @@ class EventHandler extends events.EventEmitter {
       // Levanto, en los worker, la escucha para recibir los eventos en broadcast de los demas hilos
       this.messages.on("event", (msg, callback) => {
         if (msg && msg.event && process.pid !== msg.props.owner) {
-          if (process.env.DEBUG_EVENTS == true) {
+          if (process.env.DEBUG_EVENTS === "true") {
             console.debug(`Receiving broadcast ${msg.event} - ${process.pid}`);
           }
           super.emit(msg.event, {
@@ -905,9 +911,9 @@ class EventHandler extends events.EventEmitter {
    */
   emit(evt, props, callback) {
     //Desencadenar en local
-    super.emit(evt, props, callback);
+    const handled = super.emit(evt, props, callback);
     if (evt && props && cluster__default["default"].isWorker && process.pid !== props.owner) {
-      if (process.env.DEBUG_EVENTS == true) {
+      if (process.env.DEBUG_EVENTS === "true") {
         console.debug(`${evt} -> Firing from ${process.pid} to master`);
       }
       if (!props) {
@@ -922,7 +928,7 @@ class EventHandler extends events.EventEmitter {
       }, callback);
     }
     if (evt && props && cluster__default["default"].isPrimary && this.app && this.app.server && this.app.server.workers) {
-      if (process.env.DEBUG_EVENTS == true) {
+      if (process.env.DEBUG_EVENTS === "true") {
         console.debug(`${evt} -> Firing from master to workers`);
       }
       this.messages.send("event", {
@@ -932,6 +938,7 @@ class EventHandler extends events.EventEmitter {
         }
       }, callback);
     }
+    return handled;
   }
 }
 
@@ -947,6 +954,11 @@ class Logger {
     // Si no existe el archivo log4js.json, se busca log4js.config.json
     if (!(await exists(path__default["default"].resolve(process.cwd(), fileName)))) {
       fileName = "log4js.config.json";
+    }
+    if (!(await exists(path__default["default"].resolve(process.cwd(), fileName)))) {
+      // Sin configuración, se mantiene la consola en vez de impedir el arranque
+      console.warn("log4js.json not found: logging to the console");
+      return;
     }
     const json = await promises.readFile(path__default["default"].resolve(process.cwd(), fileName), "utf8");
     configure(JSON.parse(json));
@@ -995,6 +1007,7 @@ class AuthController {
   constructor(publicPathsList, AuthHandler) {
     this.router = express__default["default"].Router();
     this.publicPathsList = [...publicPathsList, "/login"];
+    this.publicPathRegexps = new Map();
     this.AuthHandler = AuthHandler;
   }
   configure() {
@@ -1014,14 +1027,17 @@ class AuthController {
    */
   async check(request, response, next) {
     try {
-      const requestPath = url__default["default"].parse(request.originalUrl || request.url || "").pathname || "";
+      const requestPath = new URL(request.originalUrl || request.url || "", "http://localhost").pathname;
 
-      //Rutas ublicas
+      // Con prefix, el login es /<prefix>/login: request.path es relativo a donde está montado el router
+      if (request.path === "/login") {
+        return next();
+      }
+
+      //Rutas publicas
       for (let path of this.publicPathsList) {
-        const {
-          regexp
-        } = pathToRegexp.pathToRegexp(path);
-        if (regexp.exec(requestPath) !== null) {
+        const regexp = this.publicPathRegexp(path);
+        if (regexp && regexp.exec(requestPath) !== null) {
           return next();
         }
       }
@@ -1033,6 +1049,25 @@ class AuthController {
       console.error(ex);
       return response.status(403).json(new JsonResponse(false, null, "Forbidden").toJson());
     }
+  }
+
+  /**
+   * Compila una ruta pública una sola vez. Una ruta con sintaxis no válida para path-to-regexp (p. ej. `(.*)`)
+   * se ignora con un error en el log, en vez de hacer fallar la comprobación de todas las peticiones.
+   *
+   * @param {string} path
+   */
+  publicPathRegexp(path) {
+    if (!this.publicPathRegexps.has(path)) {
+      let regexp = null;
+      try {
+        regexp = pathToRegexp.pathToRegexp(path).regexp;
+      } catch (ex) {
+        console.error(`Invalid public path "${path}", ignored: ${ex.message}`);
+      }
+      this.publicPathRegexps.set(path, regexp);
+    }
+    return this.publicPathRegexps.get(path);
   }
 
   /**
@@ -1115,7 +1150,7 @@ class JwtAuthHandler extends IAuthHandler {
    */
   async check(request) {
     if (request.headers.authorization) {
-      const token = (request.headers.authorization || '').split(' ')[1] || '';
+      const token = (/^Bearer\s+(\S+)$/i.exec(request.headers.authorization) || [])[1] || '';
       if (!token) {
         console.error("Token needed");
         return false;
@@ -1124,10 +1159,11 @@ class JwtAuthHandler extends IAuthHandler {
         var decoded = this.tokenGenerator.verify(token);
         const {
           sub,
-          username,
-          exp
+          username
         } = decoded;
-        if (!sub || !username || moment__default["default"](exp).isAfter(new Date())) {
+
+        // jsonwebtoken ya comprueba exp al verificar
+        if (!sub || !username) {
           return false;
         }
 
@@ -1194,9 +1230,10 @@ class CookieAuthHandler extends IAuthHandler {
     if (request.headers.authorization) {
       //Si se recibe por Auth Basic
       const token = (request.headers.authorization || "").split(" ")[1] || "";
-      const creds = Buffer.from(token, "base64").toString().split(":");
-      const login = creds[0];
-      const password = creds[1];
+      const creds = Buffer.from(token, "base64").toString();
+      const separator = creds.indexOf(":");
+      const login = separator === -1 ? creds : creds.slice(0, separator);
+      const password = separator === -1 ? "" : creds.slice(separator + 1);
       if (!(await this.validate(request, login, password))) {
         return false;
       }
@@ -1236,9 +1273,10 @@ class CookieAuthHandler extends IAuthHandler {
    */
   logout(request) {
     return new Promise(resolve => {
-      if (request.session) {
-        request.session.destroy(resolve);
+      if (!request.session) {
+        return resolve();
       }
+      request.session.destroy(resolve);
     });
   }
 }
@@ -1278,6 +1316,20 @@ class KnexConnector {
 }
 var KnexConnector$1 = new KnexConnector();
 
+// Columna (o tabla.columna) con ruta JSON (->, ->>) y conversión (::tipo) opcionales. Sin espacios ni operadores:
+// es lo único que puede llegar del cliente a un whereRaw/orderByRaw sin escapar.
+const SAFE_FIELD = /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*(->>?('\w+'|\d+))*(::[A-Za-z_]\w*(\[\])?)?$/;
+function badRequest(message) {
+  return Object.assign(new Error(message), {
+    status: 400
+  });
+}
+function safeField(field) {
+  if (typeof field !== "string" || !SAFE_FIELD.test(field)) {
+    throw badRequest(`Invalid filter field: ${String(field).slice(0, 100)}`);
+  }
+  return field;
+}
 class KnexFilterParser {
   /**
    *
@@ -1349,7 +1401,11 @@ class KnexFilterParser {
     let query = builder;
     for (let prop in filter) {
       let elm = filter[prop];
-      if (typeof elm === "object") {
+      if (elm === null) {
+        query = query.whereNull(prop);
+      } else if (Array.isArray(elm)) {
+        query = query.whereIn(prop, elm);
+      } else if (typeof elm === "object") {
         switch (elm.type) {
           case "fql":
             query = KnexFilterParser.parseQueryString(query, elm.value, tableName);
@@ -1363,121 +1419,121 @@ class KnexFilterParser {
               query = query.where(prop, ">=", elm.start);
             }
             if (!elm.start && elm.end) {
-              query = query.where(prop, ">=", elm.end);
+              query = query.where(prop, "<=", elm.end);
             }
             break;
           case "dateraw":
           case "betweenraw":
             if (elm.start && elm.end) {
-              query = query.whereRaw(`${prop} BETWEEN ? AND ?`, [elm.start, elm.end]);
+              query = query.whereRaw(`${safeField(prop)} BETWEEN ? AND ?`, [elm.start, elm.end]);
             }
             if (elm.start && !elm.end) {
-              query = query.whereRaw(`${prop} >= ?`, [elm.start]);
+              query = query.whereRaw(`${safeField(prop)} >= ?`, [elm.start]);
             }
             if (!elm.start && elm.end) {
-              query = query.whereRaw(`${prop} >= ?`, [elm.end]);
+              query = query.whereRaw(`${safeField(prop)} <= ?`, [elm.end]);
             }
             break;
           case "jsonb":
-            query = query.whereRaw(`${prop} ILIKE ?`, ["%" + elm.value + "%"]);
+            query = query.whereRaw(`${safeField(prop)} ILIKE ?`, ["%" + elm.value + "%"]);
             break;
           case "full-text-psql":
-            query = query.whereRaw(`to_tsvector(${prop}::text) @@ to_tsquery(?)`, [elm.value]);
+            query = query.whereRaw(`to_tsvector(${safeField(prop)}::text) @@ to_tsquery(?)`, [elm.value]);
             break;
           case "greater":
           case "greaterraw":
-            query = query.whereRaw(`${prop} > ?`, [elm.value]);
+            query = query.whereRaw(`${safeField(prop)} > ?`, [elm.value]);
             break;
           case "greaterEq":
           case "greaterEqraw":
-            query = query.whereRaw(`${prop} >= ?`, [elm.value]);
+            query = query.whereRaw(`${safeField(prop)} >= ?`, [elm.value]);
             break;
           case "less":
           case "lessraw":
-            query = query.whereRaw(`${prop} < ?`, [elm.value]);
+            query = query.whereRaw(`${safeField(prop)} < ?`, [elm.value]);
             break;
           case "lessEq":
           case "lessEqraw":
-            query = query.whereRaw(`${prop} <= ?`, [elm.value]);
+            query = query.whereRaw(`${safeField(prop)} <= ?`, [elm.value]);
             break;
           case "exists":
-            query = query.whereExists(prop);
+            query = query.whereNotNull(prop);
             break;
           case "notexists":
-            query = query.whereNotExists(prop);
+            query = query.whereNull(prop);
             break;
           case "exact":
           case "exactraw":
-            query = query.whereRaw(`${prop} = ?`, [elm.value]);
+            query = query.whereRaw(`${safeField(prop)} = ?`, [elm.value]);
+            break;
+          case "exactI":
+            query = query.whereRaw(`LOWER(${safeField(prop)}) = LOWER(?)`, [elm.value]);
             break;
           case "in":
-            let propComplex = prop;
-            if (propComplex.includes(",")) {
-              propComplex = prop.split(",");
-            }
-            if (!Array.isArray(elm.value) && elm.value != undefined) {
-              query = query.whereIn(propComplex, elm.value.split(","));
-            } else {
-              if (elm.value != undefined) {
-                query = query.whereIn(propComplex, elm.value);
+            {
+              const columns = prop.includes(",") ? prop.split(",") : prop;
+              if (!Array.isArray(elm.value) && elm.value != undefined) {
+                query = query.whereIn(columns, elm.value.split(","));
+              } else if (elm.value != undefined) {
+                query = query.whereIn(columns, elm.value);
               }
+              break;
             }
-            break;
           case "inraw":
-            if (!Array.isArray(elm.value) && elm.value != undefined) {
-              query = query.whereRaw(`${prop} IN (?)`, [elm.value.split(",").map(e => `'${e}'`).join(",")]);
-            } else {
+            {
               if (elm.value != undefined) {
-                query = query.whereRaw(`${prop} IN (?)`, [elm.value.map(e => `'${e}'`).join(",")]);
+                const values = Array.isArray(elm.value) ? elm.value : elm.value.split(",");
+                if (values.length === 0) {
+                  query = query.whereRaw("1 = 0");
+                } else {
+                  query = query.whereRaw(`${safeField(prop)} IN (${values.map(() => "?").join(",")})`, values);
+                }
               }
+              break;
             }
-            break;
           case "not":
           case "notraw":
-            query = query.whereRaw(`${prop} != ?`, [elm.value]);
+            query = query.whereRaw(`${safeField(prop)} != ?`, [elm.value]);
             break;
           case "like":
           case "likeraw":
-            let value_likeraw = Utils.replaceAll(elm.value, "*", "%");
-            query = query.whereRaw(` ${prop} LIKE ?`, [value_likeraw]);
+            query = query.whereRaw(` ${safeField(prop)} LIKE ?`, [Utils.replaceAll(elm.value, "*", "%")]);
             break;
           case "notlike":
           case "notlikeraw":
-            let value_nolikeraw = Utils.replaceAll(elm.value, "*", "%");
-            query = query.whereRaw(` ${prop} NOT LIKE ?`, [value_nolikeraw]);
+            query = query.whereRaw(` ${safeField(prop)} NOT LIKE ?`, [Utils.replaceAll(elm.value, "*", "%")]);
             break;
           case "likeI":
-            let value_rawilike = Utils.replaceAll(elm.value, "*", "%");
-            query = query.whereRaw(` ${prop} ILIKE ?`, [value_rawilike]);
+            query = query.whereRaw(` ${safeField(prop)} ILIKE ?`, [Utils.replaceAll(elm.value, "*", "%")]);
             break;
           case "notlikeI":
-            let value_notrawilike = Utils.replaceAll(elm.value, "*", "%");
-            query = query.whereRaw(` ${prop} NOT ILIKE ?`, [value_notrawilike]);
+            query = query.whereRaw(` ${safeField(prop)} NOT ILIKE ?`, [Utils.replaceAll(elm.value, "*", "%")]);
             break;
           case "null":
           case "nullraw":
-            query = query.whereRaw(`${prop} is NULL`);
+            query = query.whereRaw(`${safeField(prop)} is NULL`);
             break;
           case "notnull":
           case "notnullraw":
-            query = query.whereRaw(`${prop} is not NULL`);
+            query = query.whereRaw(`${safeField(prop)} is not NULL`);
             break;
           case "any":
-            query = query.whereRaw(`? = ANY(?)`, [elm.value, prop]);
+            query = query.whereRaw(`? = ANY(${safeField(prop)})`, [elm.value]);
             break;
+          default:
+            // Ignorarlo devolvería todas las filas, aunque el filtro fuera de permisos
+            throw badRequest(`Unknown filter type: ${String(elm.type).slice(0, 50)}`);
         }
       } else {
         //Si el valor no es un objeto se devuelve
         query = query.where(prop, elm);
       }
     }
-
-    // console.log(query.toSQL());
     return query;
   }
 
   /**
-   * Conversion de un objeto {property: XX, direction: ASC|DESC - ascend|descend} a un ORDER BY
+   * Conversion de un objeto {field: XX, direction: ascend|descend|asc|desc} a un ORDER BY
    *
    * @param {*} sorts
    */
@@ -1486,10 +1542,10 @@ class KnexFilterParser {
       return 1;
     }
     let direction = "ASC";
-    if (sort.direction === "descend") {
+    if (sort.direction === "descend" || String(sort.direction).toLowerCase() === "desc") {
       direction = "DESC";
     }
-    return sort.field + " " + direction;
+    return safeField(sort.field) + " " + direction;
   }
 }
 
@@ -1572,6 +1628,7 @@ class BaseController {
     this.router.post(`/${entity}`, exAsync((...args) => this.saveEntidad(...args)));
     this.router.put(`/${entity}/:id`, exAsync((...args) => this.updateEntidad(...args)));
     this.router.delete(`/${entity}/:id`, exAsync((...args) => this.deleteEntidad(...args)));
+    this.entityPath = entity;
     this.service = config.service;
     this.table = config.table;
     this.schema = config.schema;
@@ -1594,7 +1651,14 @@ class BaseController {
   async listEntidad(request, response, next) {
     try {
       let service = new this.service(null, this.table);
-      let filters = request.method === "POST" ? request.body : request.query && request.query.filters ? JSON.parse(request.query.filters) : {};
+      let filters = request.method === "POST" ? request.body : {};
+      if (request.method !== "POST" && request.query && request.query.filters) {
+        try {
+          filters = JSON.parse(request.query.filters);
+        } catch (e) {
+          return response.status(400).json(new JsonResponse(false, null, "Invalid filters: expected JSON", 0).toJson());
+        }
+      }
       let data = await service.list(filters, filters.start, filters.limit);
       let jsRes = new JsonResponse(true, data.data, null, data.total);
       response.json(jsRes.toJson());
@@ -1628,13 +1692,12 @@ class BaseController {
       }
       response.status(code).json(jsRes.toJson());
     } catch (e) {
-      console.error(e);
-      let message = "";
-      if (e.code == "22P02") {
-        //PostgreSQL error Code form string_to_UUID
-        message = "Expected uiid";
+      if (e.code != "22P02") {
+        return next(e);
       }
-      let jsRes = new JsonResponse(false, null, message, 0);
+      //PostgreSQL error Code form string_to_UUID
+      console.error(e);
+      let jsRes = new JsonResponse(false, null, "Expected uiid", 0);
       response.status(400).json(jsRes.toJson());
     }
   }
@@ -1664,7 +1727,7 @@ class BaseController {
       let jsRes = new JsonResponse(true, data && data[0] || {
         id: request.body.id
       });
-      response.setHeader("Location", `/entity/${jsRes.data.id}`);
+      response.setHeader("Location", `${request.baseUrl || ""}/${this.entityPath || "entity"}/${jsRes.data.id}`);
       response.status(201).json(jsRes.toJson());
     } catch (e) {
       next(e);
@@ -1854,17 +1917,17 @@ async function Runtime(extra) {
   if (argv.generateKeys) {
     console.log("Generando claves para encriptación:");
     console.log(Utils.generateKeys());
-    return process.exit(1);
+    return process.exit(0);
   }
   if (argv.encrypt) {
     console.log("Resultado encryptación:");
     console.log(Utils.encrypt(String(argv.encrypt)));
-    return process.exit(1);
+    return process.exit(0);
   }
   if (argv.hashPassword) {
     console.log("Hash de la contraseña:");
     console.log(await Utils.hashPassword(String(argv.hashPassword)));
-    return process.exit(1);
+    return process.exit(0);
   }
   if (extra) {
     for (const param of extra) {
@@ -1996,7 +2059,7 @@ class App {
         remote.context.Utils = Utils;
         remote.context.db = KnexConnector$1.connection;
         remote.on("exit", socket.end.bind(socket));
-      }).listen(process.env.REPL_PORT || 5001);
+      }).listen(process.env.REPL_PORT || 5001, process.env.REPL_HOST || "127.0.0.1");
     } catch (e) {
       console.log("Remote REPL Conn: " + e);
     }
