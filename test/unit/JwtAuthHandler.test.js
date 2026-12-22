@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { JwtAuthHandler } from "../../src/index.js";
+import { JwtAuthHandler, Utils } from "../../src/index.js";
 
 const UserDao = {
     findByUsername: () => ({ username: "admin", password: "ee7646601f245dc9d098678949753e2e" }),
@@ -50,8 +50,15 @@ describe("JwtAuthHandler", () => {
     it("#validate()", async () => {
         const handler = new JwtAuthHandler(UserDao);
 
-        let result = await handler.validate({}, "admin", "admin");
+        expect(await handler.validate({}, "admin", "admin")).to.be.a("string");
+        expect(await handler.validate({}, "admin", "otra")).to.be.false;
+    });
 
-        expect(result).not.to.be.null;
+    it("#validate() con contraseña en hash", async () => {
+        const password = await Utils.hashPassword("admin");
+        const handler = new JwtAuthHandler({ findByUsername: () => ({ username: "admin", password }) });
+
+        expect(await handler.validate({}, "admin", "admin")).to.be.a("string");
+        expect(await handler.validate({}, "admin", "otra")).to.be.false;
     });
 });

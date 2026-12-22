@@ -28,8 +28,10 @@ export default async function Runtime(extra) {
         .alias("g", "generateKeys")
         .describe("g", "Genera unas claves para la aplicación")
         .alias("c", "encrypt")
-        .describe("c", "Codifica el String proporcionado en base a la contraseña de .env")
+        .describe("c", "Cifra el String proporcionado con CRYPT_SECRET (para contraseñas, --hashPassword)")
         .nargs("c", 1)
+        .describe("hashPassword", "Calcula el hash de la contraseña proporcionada para guardarla en BD")
+        .nargs("hashPassword", 1)
         .help("h")
         .alias("h", "help");
 
@@ -70,6 +72,12 @@ export default async function Runtime(extra) {
     if (argv.encrypt) {
         console.log("Resultado encryptación:");
         console.log(Utils.encrypt(String(argv.encrypt)));
+        return process.exit(1);
+    }
+
+    if (argv.hashPassword) {
+        console.log("Hash de la contraseña:");
+        console.log(await Utils.hashPassword(String(argv.hashPassword)));
         return process.exit(1);
     }
 
