@@ -920,7 +920,7 @@ La clase `KnexFilterParser`  convierte un objeto clave valor en un conjunto de f
 
 > Todos los filtros excepto exists, notexists, fql y full-text-psql tienen una opción 'raw' (dateraw, betweenraw). Esto suele ser util para, en Postgres, ejecutar consultas sobre columnas de tipo Json (`column->>'test'`)
 
-Los nombres de columna y el campo `sort.field` llegan del cliente, así que solo se aceptan columnas (`columna` o `tabla.columna`) con una ruta JSON (`->`, `->>` con claves de letras, números y `_`) y una conversión (`::tipo`) opcionales. Cualquier otra expresión SQL responde 400: si hace falta, va en el servidor (un alias de FQL o una consulta propia en el DAO). Un tipo de filtro desconocido también responde 400, en vez de ignorarse y devolver todas las filas. `sort.direction` acepta `ascend`/`descend` y `asc`/`desc`.
+Los nombres de columna y el campo `sort.field` llegan del cliente, así que solo se aceptan columnas (`columna` o `tabla.columna`) con una ruta JSON (`->`, `->>` con claves de letras, números y `_`) y una conversión (`::tipo`) opcionales. Cualquier otra expresión SQL responde 400: si hace falta, va en el servidor (un alias de FQL o una consulta propia en el DAO). Un tipo de filtro desconocido también responde 400, en vez de ignorarse y devolver todas las filas. `sort.direction` acepta `ascend`/`descend` y `asc`/`desc`. En las búsquedas `fql`, `fql-parser` solo admite claves de letras, números y `_` (con `.` o `-` entre tramos); una consulta con otras claves o mal formada también responde 400.
  
 
  ## Server Views

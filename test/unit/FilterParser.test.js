@@ -201,4 +201,18 @@ describe("KnexFilterParser", () => {
         expect(KnexFilterParser.parseSort({ field: "test", direction: "asc" })).to.eq("test ASC");
         expect(() => KnexFilterParser.parseSort({ field: "(SELECT pg_sleep(5))", direction: "ascend" })).to.throw(/Invalid filter field/);
     });
+
+    it("#parseQueryString responde 400 a claves FQL no válidas", () => {
+        for (const value of ["name;drop:foo", "name):x", 123]) {
+            let error;
+            try {
+                sql({ q: { type: "fql", value } });
+            } catch (e) {
+                error = e;
+            }
+            expect(error, String(value)).to.exist;
+            expect(error.status).to.eq(400);
+        }
+        expect(sql({ q: { type: "fql", value: "name:foo" } }).bindings).to.deep.eq(["foo"]);
+    });
 });
