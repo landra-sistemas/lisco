@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { CookieAuthHandler } from "../../src/index.js";
+import { CookieAuthHandler, Utils } from "../../src/index.js";
 
 const UserDao = {
     findByUsername: () => ({ username: "admin", password: "ee7646601f245dc9d098678949753e2e" }),
@@ -44,8 +44,15 @@ describe("CookieAuthHandler", () => {
     it("#validate()", async () => {
         const handler = new CookieAuthHandler(UserDao);
 
-        let result = await handler.validate({ session: {} }, "admin", "admin");
+        expect(await handler.validate({ session: {} }, "admin", "admin")).to.be.true;
+        expect(await handler.validate({ session: {} }, "admin", "otra")).to.be.false;
+    });
 
-        expect(result).not.to.be.null;
+    it("#validate() con contraseña en hash", async () => {
+        const password = await Utils.hashPassword("admin");
+        const handler = new CookieAuthHandler({ findByUsername: () => ({ username: "admin", password }) });
+
+        expect(await handler.validate({ session: {} }, "admin", "admin")).to.be.true;
+        expect(await handler.validate({ session: {} }, "admin", "otra")).to.be.false;
     });
 });

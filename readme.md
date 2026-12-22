@@ -172,9 +172,10 @@ SSL_KEY=null
 # Contraseña establecida en el certificado (Necesaria si se utilizan los anteriores)
 SSL_PASS=null
 
-# Password encryption (Run Utils.generateKeys())
-CRYPT_IV=XXXX
+# Clave de Utils.encrypt/decrypt (generarla con --generateKeys)
 CRYPT_SECRET=XXXX
+# (Solo proyectos que vienen de lisco < 0.4) IV del cifrado anterior, necesario hasta migrar los valores: ver "Migración desde lisco < 0.4"
+#CRYPT_IV=XXXX
 
 
 # secret for encryption of jwt signature
@@ -570,7 +571,7 @@ App.routes = [
 - PublicPaths: Sirve para especificar aquellas rutas que no necesitan haber iniciado sesión para ejecutarse.
 - `new AuthController`: Construye el controlador básico que recibe como parámetros la lista de rutas publicas y el manejador para la autenticación
 - `new IAuthHandler`: Es necesario proporcionar una clase que extienda de IAuthHandler e implemente los métodos `validate` y `check`. 
-- `new UserDao`: Es necesario proporcionar un Dao encargado del acceso a la tabla de usuarios y que como mínimo disponga de las columnas **username** y **password**.
+- `new UserDao`: Es necesario proporcionar un Dao encargado del acceso a la tabla de usuarios y que como mínimo disponga de las columnas **username** y **password**. La columna **password** guarda el hash de `Utils.hashPassword` (ver [Cifrado y contraseñas](#cifrado-y-contraseñas)).
 
 
 
@@ -736,6 +737,47 @@ El sistema se basa en que el frontend ya ha iniciado sesión y dispone de un tok
 `//TODO documentar como hacer login contra keycloak`
 
 Ver la docu de keycloak para mas info.
+
+
+## Cifrado y contraseñas
+
+- `Utils.hashPassword(password)` y `Utils.verifyPassword(password, guardado)`: hash scrypt con sal aleatoria. Es lo que se guarda en la columna **password**; `JwtAuthHandler` y `CookieAuthHandler` validan con `verifyPassword`.
+- `Utils.encrypt(texto)` y `Utils.decrypt(valor)`: AES-256-GCM con `CRYPT_SECRET`, para datos que hay que poder recuperar (credenciales de integraciones, etc.). `decrypt` da error si el valor se ha manipulado. Cada llamada a `encrypt` da un valor distinto: no lo uses para contraseñas ni para buscar por el valor cifrado.
+
+``` javascript
+// Al crear un usuario o cambiar su contraseña
+user.password = await Utils.hashPassword(user.password);
+```
+
+### Migración desde lisco < 0.4
+
+Hasta la 0.3, `encrypt` usaba AES-256-CBC con un IV fijo (`CRYPT_IV`) y las contraseñas se guardaban cifradas con él. La 0.4 sigue leyendo esos valores mientras `CRYPT_IV` esté en el `.env`, así que **actualizar no rompe el login**. Aun así, conviene migrarlos para dejar de depender del IV fijo:
+
+1. Actualiza lisco **sin quitar `CRYPT_IV` del `.env`**. Los usuarios existentes siguen entrando.
+2. Donde se guardan contraseñas (altas, cambios de contraseña, seeds, scripts), cambia `Utils.encrypt(password)` por `await Utils.hashPassword(password)`. Para generar una a mano: `node run.js --hashPassword <contraseña>`.
+3. Si en algún sitio se comparan valores cifrados (`Utils.encrypt(a) === b`, `where("campo", Utils.encrypt(x))`), deja de funcionar, porque ahora cada cifrado es distinto: descifra y compara, o guarda un hash.
+4. Haz una copia de seguridad de las tablas afectadas y añade una migración de Knex que convierta lo ya guardado: las contraseñas pasan a hash y el resto de columnas cifradas, al formato nuevo.
+
+    ``` javascript
+    // migrations/20270101000000_upgrade_lisco_crypto.js
+    import { Utils } from "@landra_sistemas/lisco";
+
+    export async function up(knex) {
+        await Utils.migrateEncryptedColumn(knex, "users", "password", { password: true });
+        // Otras columnas cifradas con Utils.encrypt:
+        // await Utils.migrateEncryptedColumn(knex, "integrations", "api_key");
+    }
+
+    export async function down() {
+        // Un hash no se puede revertir: para volver atrás, restaura la copia de seguridad
+    }
+    ```
+
+    - Se puede repetir sin riesgo: solo actualiza las filas que aún no están en el formato nuevo.
+    - Si una fila no se puede descifrar (`CRYPT_SECRET` o `CRYPT_IV` incorrectos, datos corruptos), la migración falla con ese error. Knex ejecuta cada migración en una transacción (salvo que se desactive), así que no deja cambios a medias.
+    - Si la columna única de la tabla no es `id`, indícala: `{ key: "username", password: true }`.
+    - Para valores que no están en una tabla, `await Utils.upgradeSecret(valor, { password })` convierte uno suelto.
+5. Cuando la migración haya pasado en todos los entornos, quita `CRYPT_IV` del `.env`. A partir de ahí, un valor antiguo que haya quedado sin migrar da un error claro al descifrarlo.
 
 
 ## Logger
@@ -979,8 +1021,9 @@ Lisco proporciona una serie de parámetros de consola útiles para la generació
 Una vez que esta runtime se encuentra activada la aplicación aceptará, al arrancar, los siguientes parámetros por terminal:
 
 - -h o --help: Muestra la ayuda con los parámetros disponibles
-- --generateKeys: Genera las claves de encriptación únicas para la aplicación (iv y key)
-- --encrypt string: Encripta una cadena pasada como parámetro utilizando las claves proporcionadas. Util para la generación de contraseñas.
+- --generateKeys: Genera la clave de cifrado única para la aplicación (`CRYPT_SECRET`)
+- --encrypt string: Cifra una cadena con `CRYPT_SECRET`. No sirve para contraseñas: usa `--hashPassword`.
+- --hashPassword string: Calcula el hash de una contraseña para guardarlo en la columna **password** de la tabla de usuarios.
 
 ### Opciones adicionales
 

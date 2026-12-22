@@ -162,13 +162,22 @@ declare module "@landra_sistemas/lisco" {
     }
 
     export class Utils {
-        static generateKeys(): { iv: string; secret: string };
+        static generateKeys(): { key: string };
         static arrayToLower(arr: string[]): string[];
 
         static replaceAll(str: string, find: string, replace: string): string;
 
         static encrypt(text: string): string;
         static decrypt(encrypted: string): string;
+        static hashPassword(password: string): Promise<string>;
+        static verifyPassword(password: string, stored: string): Promise<boolean>;
+        static upgradeSecret(value: string, options?: { password?: boolean }): Promise<string>;
+        static migrateEncryptedColumn(
+            knex: Knex,
+            table: string,
+            column: string,
+            options?: { key?: string; password?: boolean }
+        ): Promise<number>;
 
         static sleep(ms: number): Promise<void>;
 
