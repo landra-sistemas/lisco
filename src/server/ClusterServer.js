@@ -96,7 +96,7 @@ export default class ClusterServer extends EventEmitter {
             let messages = new ClusterMessages();
             messages.on("event", (msg, callback) => {
                 if (msg && msg.event) {
-                    if (process.env.DEBUG_EVENTS == true) {
+                    if (process.env.DEBUG_EVENTS === "true") {
                         console.debug(`Received '${msg.event}' from ${msg.props.owner} at Master`);
                     }
                     //Desencadenar en el proceso principal tambien
@@ -104,11 +104,10 @@ export default class ClusterServer extends EventEmitter {
                 }
             });
 
-            //Count the machine's CPUs
-            const cpuCount = os.cpus().length;
+            //One worker per CPU unless CLUSTER_WORKERS says otherwise (in containers os.cpus() reports the host CPUs)
+            const workerCount = parseInt(process.env.CLUSTER_WORKERS, 10) > 0 ? parseInt(process.env.CLUSTER_WORKERS, 10) : os.cpus().length;
 
-            //Create a worker for each CPU
-            for (let idx = 0; idx < cpuCount; idx += 1) {
+            for (let idx = 0; idx < workerCount; idx += 1) {
                 this.initWorker();
             }
 
@@ -148,10 +147,6 @@ export default class ClusterServer extends EventEmitter {
         await this.server.initialize();
 
         if (this.server.beforeListen) await this.server.beforeListen();
-        //listen on provided ports
-        server.listen(this.server.port);
-
-        if (this.server.afterListen) await this.server.afterListen();
 
         //add error handler
         server.on("error", (err) => {
@@ -163,10 +158,15 @@ export default class ClusterServer extends EventEmitter {
             this.emit("listening", this.port);
         });
 
+        //listen on provided ports; afterListen runs once the server is actually listening
+        await new Promise((resolve) => server.listen(this.server.port, resolve));
+
+        if (this.server.afterListen) await this.server.afterListen();
+
         if (process.env.SSL && process.env.SSL == "true") {
-            if (!process.env.SSL_KEY || !process.env.SSL_CERT || !process.env.SSL_PASS) {
-                console.error("Invalid SSL configuration. SLL_KEY, SSL_CERT and SSL_PASS needed");
-                process.exit(0);
+            if (!process.env.SSL_KEY || !process.env.SSL_CERT) {
+                console.error("Invalid SSL configuration. SSL_KEY and SSL_CERT needed (SSL_PASS if the key has a passphrase)");
+                process.exit(1);
             }
 
             var key = fs.readFileSync(path.resolve(process.cwd(), process.env.SSL_KEY || "key.pem"));
@@ -175,7 +175,7 @@ export default class ClusterServer extends EventEmitter {
             var options = {
                 key: key,
                 cert: cert,
-                passphrase: process.env.SSL_PASS,
+                passphrase: process.env.SSL_PASS || undefined,
             };
 
             if (!process.env.SSL_PORT) {

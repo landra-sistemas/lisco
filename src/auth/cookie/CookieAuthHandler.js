@@ -38,9 +38,10 @@ export default class CookieAuthHandler extends IAuthHandler {
             //Si se recibe por Auth Basic
             const token = (request.headers.authorization || "").split(" ")[1] || "";
 
-            const creds = Buffer.from(token, "base64").toString().split(":");
-            const login = creds[0];
-            const password = creds[1];
+            const creds = Buffer.from(token, "base64").toString();
+            const separator = creds.indexOf(":");
+            const login = separator === -1 ? creds : creds.slice(0, separator);
+            const password = separator === -1 ? "" : creds.slice(separator + 1);
 
             if (!(await this.validate(request, login, password))) {
                 return false;
@@ -83,9 +84,10 @@ export default class CookieAuthHandler extends IAuthHandler {
      */
     logout(request) {
         return new Promise((resolve) => {
-            if (request.session) {
-                request.session.destroy(resolve);
+            if (!request.session) {
+                return resolve();
             }
+            request.session.destroy(resolve);
         });
     }
 }

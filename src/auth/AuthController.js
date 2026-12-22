@@ -1,5 +1,4 @@
 import express from "express";
-import url from "url";
 import { JsonResponse, Utils } from "../common/index.js";
 
 import { pathToRegexp } from "path-to-regexp";
@@ -8,6 +7,7 @@ export default class AuthController {
     constructor(publicPathsList, AuthHandler) {
         this.router = express.Router();
         this.publicPathsList = [...publicPathsList, "/login"];
+        this.publicPathRegexps = new Map();
 
         this.AuthHandler = AuthHandler;
     }
@@ -36,12 +36,17 @@ export default class AuthController {
      */
     async check(request, response, next) {
         try {
-            const requestPath = url.parse(request.originalUrl || request.url || "").pathname || "";
+            const requestPath = new URL(request.originalUrl || request.url || "", "http://localhost").pathname;
 
-            //Rutas ublicas
+            // Con prefix, el login es /<prefix>/login: request.path es relativo a donde está montado el router
+            if (request.path === "/login") {
+                return next();
+            }
+
+            //Rutas publicas
             for (let path of this.publicPathsList) {
-                const { regexp } = pathToRegexp(path);
-                if (regexp.exec(requestPath) !== null) {
+                const regexp = this.publicPathRegexp(path);
+                if (regexp && regexp.exec(requestPath) !== null) {
                     return next();
                 }
             }
@@ -55,6 +60,25 @@ export default class AuthController {
             console.error(ex);
             return response.status(403).json(new JsonResponse(false, null, "Forbidden").toJson());
         }
+    }
+
+    /**
+     * Compila una ruta pública una sola vez. Una ruta con sintaxis no válida para path-to-regexp (p. ej. `(.*)`)
+     * se ignora con un error en el log, en vez de hacer fallar la comprobación de todas las peticiones.
+     *
+     * @param {string} path
+     */
+    publicPathRegexp(path) {
+        if (!this.publicPathRegexps.has(path)) {
+            let regexp = null;
+            try {
+                regexp = pathToRegexp(path).regexp;
+            } catch (ex) {
+                console.error(`Invalid public path "${path}", ignored: ${ex.message}`);
+            }
+            this.publicPathRegexps.set(path, regexp);
+        }
+        return this.publicPathRegexps.get(path);
     }
 
     /**

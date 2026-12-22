@@ -100,7 +100,7 @@ process.on("uncaughtException", (err) => {
     // handle the error safely
     console.error(`Error: ${err || err.stack || err.message}`);
 });
-process.on("unhandledPromiseException", (err) => {
+process.on("unhandledRejection", (err) => {
     // handle the error safely
     console.error(`Error: ${err || err.stack || err.message}`);
 });
@@ -135,7 +135,7 @@ process.on("unhandledPromiseException", (err) => {
 >     // handle the error safely
 >     console.error(`Error: ${err || err.stack || err.message}`);
 > });
-> process.on('unhandledPromiseException', (err) => {
+> process.on('unhandledRejection', (err) => {
 >     // handle the error safely
 >     console.error(`Error: ${err || err.stack || err.message}`);
 > });
@@ -160,16 +160,20 @@ DISABLE_LOGGER=false
 REPL_ENABLED=false
 # (Opcional) Determina el puerto en el que se desplegará la terminal remota
 REPL_PORT=5001
+# (Opcional) Interfaz en la que escucha la terminal remota (por defecto 127.0.0.1; no tiene autenticación)
+REPL_HOST=127.0.0.1
+# (Opcional) Número de workers en modo cluster (por defecto, uno por CPU de la máquina)
+CLUSTER_WORKERS=
 
 # (Opcional) Habilita el servidor SSL 
 SSL=false
 # (Opcional) Puerto en el que se desplegará el servidor Https
-PORT_SSL=3443
+SSL_PORT=3443
 # (Opcional) Ruta donde se encuentra el archivo del certificado (por defecto ./cert.pem)
 SSL_CERT=null
 # (Opcional) Ruta donde se encuentra el archivo key (por defecto ./key.pem)
 SSL_KEY=null
-# Contraseña establecida en el certificado (Necesaria si se utilizan los anteriores)
+# (Opcional) Contraseña de la clave privada, si tiene
 SSL_PASS=null
 
 # Clave de Utils.encrypt/decrypt (generarla con --generateKeys)
@@ -226,7 +230,34 @@ Archivo `log4js.json` encargado de la configuración del logger. Mas informació
 }
 
 ```
-> Este archivo es obligatorio, sin esta configuración la aplicación no arrancará.
+> Sin este archivo (ni `log4js.config.json`) la aplicación arranca, pero escribe los logs solo en la consola.
+
+### Opciones de `App.init`
+
+``` javascript
+await App.init({
+    prefix: "/api",                 // Prefijo de todas las rutas
+    helmet: true,                   // true o las opciones de helmet
+    cors: { origin: true, credentials: true }, // true o las opciones de cors
+    json: { limit: "10mb" },        // true o las opciones de express.json
+    urlencoded: true,               // true o las opciones de express.urlencoded (extended: true por defecto)
+    compression: true,              // true o las opciones de compression
+    fileupload: { limits: { fileSize: 50 * 1024 * 1024 }, abortOnLimit: true }, // true o las opciones de express-fileupload
+    socketio: false,                // true o las opciones de socket.io
+    traceRequests: false,           // Escribe en el log cada petición; oculta los campos con pass, secret o token
+    disableI18nWatcher: false,
+});
+```
+
+> `fileupload` está activo por defecto y sin límite de tamaño: conviene fijar `limits` y `abortOnLimit`. Se monta antes de `customizeExpress`, así que procesa los ficheros antes de comprobar la sesión. Si solo algunas rutas suben ficheros, desactívalo (`fileupload: false`) y monta `express-fileupload` en esas rutas, después de la autenticación.
+
+### Errores
+
+El manejador de errores responde con el `status` (o `statusCode`) del error si es 4xx o 5xx, y con 500 si no tiene. Los `ValidationError` de yup responden 400. En los 500 de base de datos el mensaje es `Database error`, sin la consulta SQL; el error completo queda en el log.
+
+``` javascript
+throw Object.assign(new Error("Licencia caducada"), { status: 409 });
+```
 
 ## Arranque del proyecto
 
@@ -873,20 +904,23 @@ La clase `KnexFilterParser`  convierte un objeto clave valor en un conjunto de f
     - **date**: filtro de fechas desde y hasta
     - **between**: filtro entre dos valores concretos
     - **full-text-psql**: búsqueda especial sobre cualquier columna de una tabla, solo vale para Postgre (`to_tsvector(${prop}::text) @@ to_tsquery(?)`)
-    - **exists**: busca si existe la propiedad
-    - **notexists**: busca si existe la propiedad
+    - **exists**: la columna no es null
+    - **notexists**: la columna es null
     - **greater**: mayor que
     - **greaterEq**: mayor o igual que
     - **less**: menor que
     - **lessEq**: menor o igual que
     - **exact**: valor exacto
+    - **exactI**: valor exacto ignorando mayusculas y minusculas
     - **not**: distinto de
     - **null**: igual a null
     - **notnull**: distinto de null
     - **like**: filtro like
     - **likeI**: filtro like ignorando mayusculas y minusculas
 
-> Todos los filtros excepto exists, notexists, fql y full-text-psql tienen una opción 'raw' (dateraw, betweenraw) que permite personalizar mediante sintaxis sql la columna. Esto suele ser util para, en Postgres, ejecutar consultas sobre columnas de tipo Json (`column->>'test'`)
+> Todos los filtros excepto exists, notexists, fql y full-text-psql tienen una opción 'raw' (dateraw, betweenraw). Esto suele ser util para, en Postgres, ejecutar consultas sobre columnas de tipo Json (`column->>'test'`)
+
+Los nombres de columna y el campo `sort.field` llegan del cliente, así que solo se aceptan columnas (`columna` o `tabla.columna`) con una ruta JSON (`->`, `->>` con claves de letras, números y `_`) y una conversión (`::tipo`) opcionales. Cualquier otra expresión SQL responde 400: si hace falta, va en el servidor (un alias de FQL o una consulta propia en el DAO). Un tipo de filtro desconocido también responde 400, en vez de ignorarse y devolver todas las filas. `sort.direction` acepta `ascend`/`descend` y `asc`/`desc`.
  
 
  ## Server Views

@@ -3,9 +3,17 @@ import express from "express";
 import compression from "compression";
 import cors from "cors";
 import fileUpload from "express-fileupload";
-import url from "url";
 import lodash from "lodash";
 import { JsonResponse, Utils } from "../common/index.js";
+
+// true activa el middleware con sus opciones por defecto; un objeto se pasa como opciones
+const middlewareOptions = (value, defaults) => (lodash.isObject(value) ? { ...defaults, ...value } : defaults);
+
+const SENSITIVE_KEY = /pass|secret|token/i;
+
+// Errores de base de datos (pg, mysql, sqlite): knex antepone la consulta SQL al mensaje
+const isDatabaseError = (err) =>
+    typeof err?.code === "string" && (err.severity !== undefined || err.routine !== undefined || /^(SQLITE_|ER_)/.test(err.code));
 
 /**
  * Clase servidor encargada de configurar las rutas.
@@ -70,16 +78,16 @@ export default class Server {
         }
         if (config && config.json) {
             //mount json form parser
-            this.app.use(express.json());
+            this.app.use(express.json(middlewareOptions(config.json)));
         }
 
         if (config && config.urlencoded) {
             //mount query string parser
-            this.app.use(express.urlencoded({ extended: true }));
+            this.app.use(express.urlencoded(middlewareOptions(config.urlencoded, { extended: true })));
         }
         if (config && config.compression) {
             // compress responses
-            this.app.use(compression());
+            this.app.use(compression(middlewareOptions(config.compression)));
         }
         if (config && config.cors) {
             //Enable cors to allow external references
@@ -88,7 +96,7 @@ export default class Server {
         }
         if (config && config.fileupload) {
             // upload middleware
-            this.app.use(fileUpload());
+            this.app.use(fileUpload(middlewareOptions(config.fileupload)));
         }
 
         if (this.statics) {
@@ -103,12 +111,12 @@ export default class Server {
             this.app.use((request, response, next) => {
                 request.requestTime = Date.now();
                 response.on("finish", () => {
-                    let pathname = url.parse(request.url).pathname;
+                    let pathname = new URL(request.url, "http://localhost").pathname;
                     let end = Date.now() - request.requestTime;
                     let user = (request && request.session && request.session.user_id) || "";
 
                     console.debug("APIRequest[" + process.pid + "]::. [" + request.method + "] (user:" + user + ")  " + pathname + " |-> took: " + end + " ms");
-                    console.debug(JSON.stringify(request.body));
+                    console.debug(JSON.stringify(request.body, (key, value) => (SENSITIVE_KEY.test(key) ? "***" : value)));
                 });
                 next();
             });
@@ -205,12 +213,17 @@ export default class Server {
     errorHandler() {
         // error handler
         this.app.use((err, req, res, next) => {
+            let status = Number(err?.status || err?.statusCode);
+            if (!Number.isInteger(status) || status < 400 || status > 599) {
+                status = err?.name === "ValidationError" ? 400 : 500;
+            }
+
             let jsRes = new JsonResponse();
             jsRes.success = false;
-            jsRes.message = err.message; //!FIXME protect error displaying in REST Responses
+            jsRes.message = status === 500 && isDatabaseError(err) ? "Database error" : err?.message;
             console.error(err);
 
-            res.status(500).json(jsRes.toJson());
+            res.status(status).json(jsRes.toJson());
         });
     }
 }

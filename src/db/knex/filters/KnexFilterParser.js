@@ -3,6 +3,21 @@ import { Utils } from "../../../common/index.js";
 import { FQLParser, KnexParser } from "@landra_sistemas/fql-parser";
 import KnexConnector from "../KnexConnector.js";
 
+// Columna (o tabla.columna) con ruta JSON (->, ->>) y conversión (::tipo) opcionales. Sin espacios ni operadores:
+// es lo único que puede llegar del cliente a un whereRaw/orderByRaw sin escapar.
+const SAFE_FIELD = /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*(->>?('\w+'|\d+))*(::[A-Za-z_]\w*(\[\])?)?$/;
+
+function badRequest(message) {
+    return Object.assign(new Error(message), { status: 400 });
+}
+
+function safeField(field) {
+    if (typeof field !== "string" || !SAFE_FIELD.test(field)) {
+        throw badRequest(`Invalid filter field: ${String(field).slice(0, 100)}`);
+    }
+    return field;
+}
+
 export default class KnexFilterParser {
     /**
      *
@@ -77,7 +92,11 @@ export default class KnexFilterParser {
         for (let prop in filter) {
             let elm = filter[prop];
 
-            if (typeof elm === "object") {
+            if (elm === null) {
+                query = query.whereNull(prop);
+            } else if (Array.isArray(elm)) {
+                query = query.whereIn(prop, elm);
+            } else if (typeof elm === "object") {
                 switch (elm.type) {
                     case "fql":
                         query = KnexFilterParser.parseQueryString(query, elm.value, tableName);
@@ -91,114 +110,109 @@ export default class KnexFilterParser {
                             query = query.where(prop, ">=", elm.start);
                         }
                         if (!elm.start && elm.end) {
-                            query = query.where(prop, ">=", elm.end);
+                            query = query.where(prop, "<=", elm.end);
                         }
                         break;
                     case "dateraw":
                     case "betweenraw":
                         if (elm.start && elm.end) {
-                            query = query.whereRaw(`${prop} BETWEEN ? AND ?`, [elm.start, elm.end]);
+                            query = query.whereRaw(`${safeField(prop)} BETWEEN ? AND ?`, [elm.start, elm.end]);
                         }
                         if (elm.start && !elm.end) {
-                            query = query.whereRaw(`${prop} >= ?`, [elm.start]);
+                            query = query.whereRaw(`${safeField(prop)} >= ?`, [elm.start]);
                         }
                         if (!elm.start && elm.end) {
-                            query = query.whereRaw(`${prop} >= ?`, [elm.end]);
+                            query = query.whereRaw(`${safeField(prop)} <= ?`, [elm.end]);
                         }
                         break;
                     case "jsonb":
-                        query = query.whereRaw(`${prop} ILIKE ?`, ["%" + elm.value + "%"]);
+                        query = query.whereRaw(`${safeField(prop)} ILIKE ?`, ["%" + elm.value + "%"]);
                         break;
                     case "full-text-psql":
-                        query = query.whereRaw(`to_tsvector(${prop}::text) @@ to_tsquery(?)`, [elm.value]);
+                        query = query.whereRaw(`to_tsvector(${safeField(prop)}::text) @@ to_tsquery(?)`, [elm.value]);
                         break;
 
                     case "greater":
                     case "greaterraw":
-                        query = query.whereRaw(`${prop} > ?`, [elm.value]);
+                        query = query.whereRaw(`${safeField(prop)} > ?`, [elm.value]);
                         break;
                     case "greaterEq":
                     case "greaterEqraw":
-                        query = query.whereRaw(`${prop} >= ?`, [elm.value]);
+                        query = query.whereRaw(`${safeField(prop)} >= ?`, [elm.value]);
                         break;
                     case "less":
                     case "lessraw":
-                        query = query.whereRaw(`${prop} < ?`, [elm.value]);
+                        query = query.whereRaw(`${safeField(prop)} < ?`, [elm.value]);
                         break;
                     case "lessEq":
                     case "lessEqraw":
-                        query = query.whereRaw(`${prop} <= ?`, [elm.value]);
+                        query = query.whereRaw(`${safeField(prop)} <= ?`, [elm.value]);
                         break;
                     case "exists":
-                        query = query.whereExists(prop);
+                        query = query.whereNotNull(prop);
                         break;
                     case "notexists":
-                        query = query.whereNotExists(prop);
+                        query = query.whereNull(prop);
                         break;
                     case "exact":
                     case "exactraw":
-                        query = query.whereRaw(`${prop} = ?`, [elm.value]);
+                        query = query.whereRaw(`${safeField(prop)} = ?`, [elm.value]);
                         break;
-                    case "in":
-                        let propComplex = prop;
-                        if (propComplex.includes(",")) {
-                            propComplex = prop.split(",");
-                        }
+                    case "exactI":
+                        query = query.whereRaw(`LOWER(${safeField(prop)}) = LOWER(?)`, [elm.value]);
+                        break;
+                    case "in": {
+                        const columns = prop.includes(",") ? prop.split(",") : prop;
                         if (!Array.isArray(elm.value) && elm.value != undefined) {
-                            query = query.whereIn(propComplex, elm.value.split(","));
-                        } else {
-                            if (elm.value != undefined) {
-                                query = query.whereIn(propComplex, elm.value);
+                            query = query.whereIn(columns, elm.value.split(","));
+                        } else if (elm.value != undefined) {
+                            query = query.whereIn(columns, elm.value);
+                        }
+                        break;
+                    }
+                    case "inraw": {
+                        if (elm.value != undefined) {
+                            const values = Array.isArray(elm.value) ? elm.value : elm.value.split(",");
+                            if (values.length === 0) {
+                                query = query.whereRaw("1 = 0");
+                            } else {
+                                query = query.whereRaw(`${safeField(prop)} IN (${values.map(() => "?").join(",")})`, values);
                             }
                         }
                         break;
-                    case "inraw":
-                        if (!Array.isArray(elm.value) && elm.value != undefined) {
-                            query = query.whereRaw(`${prop} IN (?)`, [
-                                elm.value
-                                    .split(",")
-                                    .map((e) => `'${e}'`)
-                                    .join(","),
-                            ]);
-                        } else {
-                            if (elm.value != undefined) {
-                                query = query.whereRaw(`${prop} IN (?)`, [elm.value.map((e) => `'${e}'`).join(",")]);
-                            }
-                        }
-                        break;
+                    }
                     case "not":
                     case "notraw":
-                        query = query.whereRaw(`${prop} != ?`, [elm.value]);
+                        query = query.whereRaw(`${safeField(prop)} != ?`, [elm.value]);
                         break;
                     case "like":
                     case "likeraw":
-                        let value_likeraw = Utils.replaceAll(elm.value, "*", "%");
-                        query = query.whereRaw(` ${prop} LIKE ?`, [value_likeraw]);
+                        query = query.whereRaw(` ${safeField(prop)} LIKE ?`, [Utils.replaceAll(elm.value, "*", "%")]);
                         break;
                     case "notlike":
                     case "notlikeraw":
-                        let value_nolikeraw = Utils.replaceAll(elm.value, "*", "%");
-                        query = query.whereRaw(` ${prop} NOT LIKE ?`, [value_nolikeraw]);
+                        query = query.whereRaw(` ${safeField(prop)} NOT LIKE ?`, [Utils.replaceAll(elm.value, "*", "%")]);
                         break;
                     case "likeI":
-                        let value_rawilike = Utils.replaceAll(elm.value, "*", "%");
-                        query = query.whereRaw(` ${prop} ILIKE ?`, [value_rawilike]);
+                        query = query.whereRaw(` ${safeField(prop)} ILIKE ?`, [Utils.replaceAll(elm.value, "*", "%")]);
                         break;
                     case "notlikeI":
-                        let value_notrawilike = Utils.replaceAll(elm.value, "*", "%");
-                        query = query.whereRaw(` ${prop} NOT ILIKE ?`, [value_notrawilike]);
+                        query = query.whereRaw(` ${safeField(prop)} NOT ILIKE ?`, [Utils.replaceAll(elm.value, "*", "%")]);
                         break;
                     case "null":
                     case "nullraw":
-                        query = query.whereRaw(`${prop} is NULL`);
+                        query = query.whereRaw(`${safeField(prop)} is NULL`);
                         break;
                     case "notnull":
                     case "notnullraw":
-                        query = query.whereRaw(`${prop} is not NULL`);
+                        query = query.whereRaw(`${safeField(prop)} is not NULL`);
                         break;
                     case "any":
-                        query = query.whereRaw(`? = ANY(?)`, [elm.value, prop]);
+                        query = query.whereRaw(`? = ANY(${safeField(prop)})`, [elm.value]);
                         break;
+                    default:
+                        // Ignorarlo devolvería todas las filas, aunque el filtro fuera de permisos
+                        throw badRequest(`Unknown filter type: ${String(elm.type).slice(0, 50)}`);
                 }
             } else {
                 //Si el valor no es un objeto se devuelve
@@ -206,12 +220,11 @@ export default class KnexFilterParser {
             }
         }
 
-        // console.log(query.toSQL());
         return query;
     }
 
     /**
-     * Conversion de un objeto {property: XX, direction: ASC|DESC - ascend|descend} a un ORDER BY
+     * Conversion de un objeto {field: XX, direction: ascend|descend|asc|desc} a un ORDER BY
      *
      * @param {*} sorts
      */
@@ -221,10 +234,10 @@ export default class KnexFilterParser {
         }
 
         let direction = "ASC";
-        if (sort.direction === "descend") {
+        if (sort.direction === "descend" || String(sort.direction).toLowerCase() === "desc") {
             direction = "DESC";
         }
 
-        return sort.field + " " + direction;
+        return safeField(sort.field) + " " + direction;
     }
 }

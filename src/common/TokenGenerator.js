@@ -7,7 +7,7 @@
  * I create this gist just to help those who want to auto-refresh JWTs.
  */
 import jsonwebtoken from 'jsonwebtoken';
-import * as uuid from 'uuid';
+import crypto from 'crypto';
 
 export default class TokenGenerator {
 
@@ -17,16 +17,16 @@ export default class TokenGenerator {
     }
 
     sign(payload) {
-        const jwtSignOptions = { ...this.options, jwtid: uuid.v4() };
+        const jwtSignOptions = { ...this.options, jwtid: crypto.randomUUID() };
         return jsonwebtoken.sign(payload, this.privateKey, jwtSignOptions);
     }
 
     verify(token) {
-        return jsonwebtoken.verify(token, this.privateKey, this.options);
+        return jsonwebtoken.verify(token, this.privateKey, this.verifyOptions());
     }
 
     refresh(token) {
-        const payload = jsonwebtoken.verify(token, this.privateKey, this.options);
+        const payload = jsonwebtoken.verify(token, this.privateKey, this.verifyOptions());
         delete payload.sub;
         delete payload.iss;
         delete payload.aud;
@@ -34,8 +34,16 @@ export default class TokenGenerator {
         delete payload.exp;
         delete payload.nbf;
         delete payload.jti; //We are generating a new token, if you are using jwtid during signing, pass it in refreshOptions
-        const jwtSignOptions = { ...this.options, jwtid: uuid.v4() };
+        const jwtSignOptions = { ...this.options, jwtid: crypto.randomUUID() };
         // The first signing converted all needed options into claims, they are already in the payload
         return jsonwebtoken.sign(payload, this.privateKey, jwtSignOptions);
+    }
+
+    /**
+     * Opciones de verificación: sin `algorithms`, jsonwebtoken acepta cualquier algoritmo HMAC con un secreto.
+     */
+    verifyOptions() {
+        const { algorithm, expiresIn, ...options } = this.options || {};
+        return algorithm ? { ...options, algorithms: [algorithm] } : options;
     }
 }

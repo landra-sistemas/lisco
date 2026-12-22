@@ -205,6 +205,41 @@ describe("Server", async () => {
         expect(payload.message).to.eq("boom");
     });
 
+    const runErrorHandler = (error) => {
+        const server = new Server();
+        let errorMiddleware = null;
+        server.app.use = (middleware) => {
+            errorMiddleware = middleware;
+        };
+        server.errorHandler();
+
+        const result = {};
+        errorMiddleware(error, {}, { status: (code) => ((result.code = code), { json: (payload) => (result.payload = payload) }) }, () => {});
+        return result;
+    };
+
+    it("#errorHandler usa el status del error", () => {
+        const notFound = runErrorHandler(Object.assign(new Error("No existe"), { status: 404 }));
+        expect(notFound.code).to.eq(404);
+        expect(notFound.payload.message).to.eq("No existe");
+
+        expect(runErrorHandler(Object.assign(new Error("too large"), { statusCode: 413 })).code).to.eq(413);
+        expect(runErrorHandler(Object.assign(new Error("x"), { status: 200 })).code).to.eq(500);
+        expect(runErrorHandler(Object.assign(new Error("invalid"), { name: "ValidationError" })).code).to.eq(400);
+    });
+
+    it("#errorHandler no devuelve el SQL de los errores de base de datos", () => {
+        const pg = runErrorHandler(Object.assign(new Error('select * from "rule" - column "x" does not exist'), { code: "42703", severity: "ERROR" }));
+        expect(pg.code).to.eq(500);
+        expect(pg.payload.message).to.eq("Database error");
+
+        const sqlite = runErrorHandler(Object.assign(new Error("insert into `x` - SQLITE_ERROR: no such column"), { code: "SQLITE_ERROR", errno: 1 }));
+        expect(sqlite.payload.message).to.eq("Database error");
+
+        expect(runErrorHandler(Object.assign(new Error("Licencia caducada"), { code: "EXPIRED" })).payload.message).to.eq("Licencia caducada");
+        expect(runErrorHandler(Object.assign(new Error("ENOENT: no such file"), { code: "ENOENT", errno: -2 })).payload.message).to.eq("ENOENT: no such file");
+    });
+
     // describe('#error()', () => {
     //     console.error('err');
     // })

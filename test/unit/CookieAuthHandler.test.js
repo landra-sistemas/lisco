@@ -55,4 +55,18 @@ describe("CookieAuthHandler", () => {
         expect(await handler.validate({ session: {} }, "admin", "admin")).to.be.true;
         expect(await handler.validate({ session: {} }, "admin", "otra")).to.be.false;
     });
+    it("#logout() sin sesión no deja la petición colgada", async () => {
+        const handler = new CookieAuthHandler(UserDao);
+
+        await handler.logout({});
+    });
+
+    it("#check() con Basic admite contraseñas con dos puntos", async () => {
+        const password = await Utils.hashPassword("a:b");
+        const handler = new CookieAuthHandler({ findByUsername: () => ({ username: "admin", password }) });
+        const header = (pwd) => ({ headers: { authorization: "Basic " + Buffer.from("admin:" + pwd).toString("base64") }, session: {} });
+
+        expect(await handler.check(header("a:b"))).to.eq(true);
+        expect(await handler.check(header("a"))).to.eq(false);
+    });
 });
