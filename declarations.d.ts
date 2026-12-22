@@ -2,16 +2,29 @@ declare module "@landra_sistemas/lisco" {
     import type { Application, NextFunction, Request, Response, Router } from "express";
     import type { Knex } from "knex";
 
+    /** `true` activa el middleware con sus opciones por defecto; un objeto se le pasa como opciones */
     export interface ServerConfig {
         disableI18nWatcher?: boolean;
-        socketio?: boolean;
+        socketio?: boolean | Record<string, any>;
         cors?: any;
         helmet?: any;
-        fileupload?: boolean;
+        fileupload?: boolean | Record<string, any>;
         traceRequests?: boolean;
         prefix?: string;
-        compression?: boolean;
-        json?: boolean;
+        compression?: boolean | Record<string, any>;
+        json?: boolean | Record<string, any>;
+        urlencoded?: boolean | Record<string, any>;
+    }
+
+    export interface RuntimeOption {
+        key: string;
+        alias?: string;
+        describe?: string;
+        fn: (argv: Record<string, any>) => unknown;
+        nargs?: number;
+        required?: boolean;
+        boolean?: boolean;
+        choices?: string[];
     }
 
     /** Parameters served by /api/config */
@@ -33,7 +46,11 @@ declare module "@landra_sistemas/lisco" {
         static start(): Promise<void>;
 
         /** Arranca la runtime CLI */
-        static runtime(): void;
+        static runtime(extra?: RuntimeOption[]): Promise<void>;
+
+        /** Se ejecutan antes y después de que el servidor empiece a escuchar */
+        static beforeListen?: () => unknown;
+        static afterListen?: () => unknown;
 
         /** Personalización de la instancia de Express */
         static customizeExpress: (app: Application) => void;
@@ -74,7 +91,7 @@ declare module "@landra_sistemas/lisco" {
 
         constructor(dao: new (...args: any[]) => D);
 
-        list(params?: Record<string, any>): Promise<SearchResponse<T>[]>;
+        list(filters?: Record<string, any>, start?: number, limit?: number): Promise<SearchResponse<T>>;
         loadById(id: string | number): Promise<T>;
         save(data: Partial<T>): Promise<T[]>;
         update(id: string | number, data: Partial<T>): Promise<T[]>;
@@ -118,7 +135,7 @@ declare module "@landra_sistemas/lisco" {
     export class KnexFilterParser {
         static parseQueryString(builder: Knex.QueryBuilder, queryString: string, tableName: string): Knex.QueryBuilder;
         static parseFilters(builder: Knex.QueryBuilder, filters: Record<string, any>, tableName: string): Knex.QueryBuilder;
-        static parseSort(sort: { field: string; direction?: "asc" | "desc" }): string;
+        static parseSort(sort: { field: string; direction?: "ascend" | "descend" | "asc" | "desc" }): string;
     }
 
     export class IAuthHandler {
@@ -187,14 +204,14 @@ declare module "@landra_sistemas/lisco" {
 
     export class I18nLoader {
         watcher: Record<string, any>;
-        disableWatcher: boolean;
+        disableWatchers: boolean;
         currentData: Record<string, any>;
 
-        constructor(disableWatcher?: boolean);
+        constructor(disableWatchers?: boolean);
         load(lang: string): Promise<void>;
 
         loadFile(filePath: string, lang: string): Promise<Record<string, any>>;
 
-        translate(key: string, lang: string): string;
+        translate(key: string, lang?: string): Promise<string>;
     }
 }

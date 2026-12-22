@@ -47,6 +47,7 @@ export class BaseController {
             exAsync((...args) => this.deleteEntidad(...args))
         );
 
+        this.entityPath = entity;
         this.service = config.service;
         this.table = config.table;
         this.schema = config.schema;
@@ -70,7 +71,14 @@ export class BaseController {
     async listEntidad(request, response, next) {
         try {
             let service = new this.service(null, this.table);
-            let filters = request.method === "POST" ? request.body : request.query && request.query.filters ? JSON.parse(request.query.filters) : {};
+            let filters = request.method === "POST" ? request.body : {};
+            if (request.method !== "POST" && request.query && request.query.filters) {
+                try {
+                    filters = JSON.parse(request.query.filters);
+                } catch (e) {
+                    return response.status(400).json(new JsonResponse(false, null, "Invalid filters: expected JSON", 0).toJson());
+                }
+            }
 
             let data = await service.list(filters, filters.start, filters.limit);
             let jsRes = new JsonResponse(true, data.data, null, data.total);
@@ -107,13 +115,12 @@ export class BaseController {
 
             response.status(code).json(jsRes.toJson());
         } catch (e) {
-            console.error(e);
-            let message = "";
-            if (e.code == "22P02") {
-                //PostgreSQL error Code form string_to_UUID
-                message = "Expected uiid";
+            if (e.code != "22P02") {
+                return next(e);
             }
-            let jsRes = new JsonResponse(false, null, message, 0);
+            //PostgreSQL error Code form string_to_UUID
+            console.error(e);
+            let jsRes = new JsonResponse(false, null, "Expected uiid", 0);
             response.status(400).json(jsRes.toJson());
         }
     }
@@ -142,7 +149,7 @@ export class BaseController {
             let data = await service.save(requestBody);
             let jsRes = new JsonResponse(true, (data && data[0]) || { id: request.body.id });
 
-            response.setHeader("Location", `/entity/${jsRes.data.id}`);
+            response.setHeader("Location", `${request.baseUrl || ""}/${this.entityPath || "entity"}/${jsRes.data.id}`);
             response.status(201).json(jsRes.toJson());
         } catch (e) {
             next(e);

@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import os from "os";
 import path from "path";
 import fs from "fs";
 import util from "util";
@@ -20,5 +21,14 @@ describe("Logger", () => {
         expect(content).not.to.be.null;
         expect(content).to.contain("[INFO] log - adf");
         expect(content).to.contain("[ERROR] error - err");
+    });
+    it("#configure() sin log4js.json no impide arrancar", async () => {
+        const cwd = process.cwd();
+        process.chdir(os.tmpdir());
+        try {
+            await Logger.configure();
+        } finally {
+            process.chdir(cwd);
+        }
     });
 });

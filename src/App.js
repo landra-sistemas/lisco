@@ -107,7 +107,7 @@ class App {
                 remote.context.Utils = Utils;
                 remote.context.db = KnexConnector.connection;
                 remote.on("exit", socket.end.bind(socket));
-            }).listen(process.env.REPL_PORT || 5001);
+            }).listen(process.env.REPL_PORT || 5001, process.env.REPL_HOST || "127.0.0.1");
         } catch (e) {
             console.log("Remote REPL Conn: " + e);
         }

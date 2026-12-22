@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { JwtAuthHandler, Utils } from "../../src/index.js";
+import { JwtAuthHandler, TokenGenerator, Utils } from "../../src/index.js";
 
 const UserDao = {
     findByUsername: () => ({ username: "admin", password: "ee7646601f245dc9d098678949753e2e" }),
@@ -60,5 +60,25 @@ describe("JwtAuthHandler", () => {
 
         expect(await handler.validate({}, "admin", "admin")).to.be.a("string");
         expect(await handler.validate({}, "admin", "otra")).to.be.false;
+    });
+    it("#check() exige el esquema Bearer", async () => {
+        const handler = new JwtAuthHandler(UserDao);
+        const token = await handler.validate({}, "admin", "admin");
+
+        expect(await handler.check({ headers: { authorization: "Bearer " + token } })).to.eq(true);
+        expect(await handler.check({ headers: { authorization: "Token " + token } })).to.eq(false);
+    });
+
+    it("#check() rechaza tokens firmados con otro algoritmo", async () => {
+        const handler = new JwtAuthHandler(UserDao);
+        const other = new TokenGenerator(process.env.JWT_SECRET, {
+            audience: process.env.JWT_AUDIENCE,
+            issuer: process.env.JWT_ISSUER,
+            subject: process.env.JWT_SUBJECT,
+            algorithm: "HS512",
+            expiresIn: process.env.JWT_EXPIRES,
+        });
+
+        expect(await handler.check({ headers: { authorization: "Bearer " + other.sign({ username: "admin" }) } })).to.eq(false);
     });
 });

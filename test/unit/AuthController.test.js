@@ -232,4 +232,21 @@ describe("AuthController", async () => {
         expect(code).to.eq(200);
         expect(data).not.to.be.null;
     });
+    it("#check() ignora una ruta pública no válida sin bloquear las demás", async () => {
+        const auth = new AuthController(["/old/(.*)", "/open"], { check: async () => false });
+        let passed = false;
+
+        await auth.check({ originalUrl: "/open", headers: {} }, { status: () => ({ json: () => {} }) }, () => (passed = true));
+
+        expect(passed).to.eq(true);
+    });
+
+    it("#check() deja pasar el login con prefix", async () => {
+        const auth = new AuthController([], { check: async () => false });
+        let passed = false;
+
+        await auth.check({ originalUrl: "/api/login", path: "/login", headers: {} }, { status: () => ({ json: () => {} }) }, () => (passed = true));
+
+        expect(passed).to.eq(true);
+    });
 });

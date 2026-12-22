@@ -76,4 +76,11 @@ describe("EventHandler", () => {
     //     expect(testString).not.to.be.undefined;
     //     expect(testString).to.eq('asdf');
     // });
+    it("#emit() devuelve si había escuchadores", () => {
+        const events = new EventHandler();
+        events.on("with", () => {});
+
+        expect(events.emit("with", {})).to.eq(true);
+        expect(events.emit("without", {})).to.eq(false);
+    });
 });

@@ -16,7 +16,7 @@ export default class EventHandler extends EventEmitter {
             // Levanto, en los worker, la escucha para recibir los eventos en broadcast de los demas hilos
             this.messages.on("event", (msg, callback) => {
                 if (msg && msg.event && process.pid !== msg.props.owner) {
-                    if (process.env.DEBUG_EVENTS == true) {
+                    if (process.env.DEBUG_EVENTS === "true") {
                         console.debug(`Receiving broadcast ${msg.event} - ${process.pid}`);
                     }
                     super.emit(msg.event, { ...msg.props }, callback);
@@ -33,10 +33,10 @@ export default class EventHandler extends EventEmitter {
      */
     emit(evt, props, callback) {
         //Desencadenar en local
-        super.emit(evt, props, callback);
+        const handled = super.emit(evt, props, callback);
 
         if (evt && props && cluster.isWorker && process.pid !== props.owner) {
-            if (process.env.DEBUG_EVENTS == true) {
+            if (process.env.DEBUG_EVENTS === "true") {
                 console.debug(`${evt} -> Firing from ${process.pid} to master`);
             }
             if (!props) {
@@ -47,10 +47,12 @@ export default class EventHandler extends EventEmitter {
         }
 
         if (evt && props && cluster.isPrimary && this.app && this.app.server && this.app.server.workers) {
-            if (process.env.DEBUG_EVENTS == true) {
+            if (process.env.DEBUG_EVENTS === "true") {
                 console.debug(`${evt} -> Firing from master to workers`);
             }
             this.messages.send("event", { event: evt, props: { ...props } }, callback);
         }
+
+        return handled;
     }
 }

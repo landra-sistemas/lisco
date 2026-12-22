@@ -27,7 +27,8 @@ export default class I18nLoader {
 
         const file = process.cwd() + "/i18n/lang_" + lang + ".json";
 
-        if(!this.disableWatchers){
+        // Un vigilante por idioma y solo si el fichero existe: si no, cada load() de un idioma inexistente dejaba uno vivo
+        if (!this.disableWatchers && !this.watcher[lang] && fs.existsSync(file)) {
             // Initialize watcher.
             this.watcher[lang] = chokidar.watch(file, {
                 ignored: /(^|[/\\])\../, // ignore dotfiles
@@ -71,12 +72,12 @@ export default class I18nLoader {
         if (!lang) lang = process.env.DEFAULT_LANG;
 
         if (this.currentDataFlat && this.currentDataFlat[lang] && this.currentDataFlat[lang][key]) {
-            return this.currentData[lang][key];
+            return this.currentDataFlat[lang][key];
         }
 
         if (!this.currentDataFlat || !this.currentDataFlat[lang]) {
             await this.load(lang);
-            if (this.currentDataFlat && this.currentDataFlat[lang] && this.currentDataFlat[key]) {
+            if (this.currentDataFlat && this.currentDataFlat[lang] && this.currentDataFlat[lang][key]) {
                 return this.currentDataFlat[lang][key];
             }
         }

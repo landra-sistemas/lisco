@@ -66,19 +66,19 @@ export default async function Runtime(extra) {
     if (argv.generateKeys) {
         console.log("Generando claves para encriptación:");
         console.log(Utils.generateKeys());
-        return process.exit(1);
+        return process.exit(0);
     }
 
     if (argv.encrypt) {
         console.log("Resultado encryptación:");
         console.log(Utils.encrypt(String(argv.encrypt)));
-        return process.exit(1);
+        return process.exit(0);
     }
 
     if (argv.hashPassword) {
         console.log("Hash de la contraseña:");
         console.log(await Utils.hashPassword(String(argv.hashPassword)));
-        return process.exit(1);
+        return process.exit(0);
     }
 
     if (extra) {

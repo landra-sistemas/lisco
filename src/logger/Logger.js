@@ -17,6 +17,11 @@ export default class Logger {
         if (!(await exists(path.resolve(process.cwd(), fileName)))) {
             fileName = "log4js.config.json";
         }
+        if (!(await exists(path.resolve(process.cwd(), fileName)))) {
+            // Sin configuración, se mantiene la consola en vez de impedir el arranque
+            console.warn("log4js.json not found: logging to the console");
+            return;
+        }
 
         const json = await readFile(path.resolve(process.cwd(), fileName), "utf8");
 

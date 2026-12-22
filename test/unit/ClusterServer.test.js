@@ -127,4 +127,34 @@ describe("ClusterServer", async () => {
             process.exit = originalExit;
         }
     });
+    it("#initUnclustered() ejecuta afterListen cuando ya escucha", async () => {
+        const clusterServer = new ClusterServer({});
+        clusterServer.port = 0;
+        let listening = false;
+        let listeningInAfterListen = null;
+        clusterServer.on("listening", () => (listening = true));
+        clusterServer.setServerCls({
+            app: (req, res) => res.end(),
+            express_config: { socketio: false },
+            initialize: async () => {},
+            afterListen: async () => (listeningInAfterListen = listening),
+        });
+
+        await clusterServer.initUnclustered();
+
+        expect(listeningInAfterListen).to.eq(true);
+    });
+    it("#initClustered() respeta CLUSTER_WORKERS", async () => {
+        const clusterServer = new ClusterServer({});
+        let workers = 0;
+        clusterServer.initWorker = () => workers++;
+        process.env.CLUSTER_WORKERS = "2";
+        try {
+            await clusterServer.initClustered();
+        } finally {
+            delete process.env.CLUSTER_WORKERS;
+        }
+
+        expect(workers).to.eq(2);
+    });
 });

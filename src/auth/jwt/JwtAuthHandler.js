@@ -1,7 +1,6 @@
 import { TokenGenerator, Utils } from '../../common/index.js';
 import IAuthHandler from '../IAuthHandler.js'
 import lodash from 'lodash';
-import moment from 'moment';
 
 export default class JwtAuthHandler extends IAuthHandler {
     constructor(UserDao) {
@@ -22,7 +21,7 @@ export default class JwtAuthHandler extends IAuthHandler {
      */
     async check(request) {
         if (request.headers.authorization) {
-            const token = (request.headers.authorization || '').split(' ')[1] || '';
+            const token = (/^Bearer\s+(\S+)$/i.exec(request.headers.authorization) || [])[1] || '';
 
             if (!token) {
                 console.error("Token needed");
@@ -30,9 +29,10 @@ export default class JwtAuthHandler extends IAuthHandler {
             }
             try {
                 var decoded = this.tokenGenerator.verify(token);
-                const { sub, username, exp } = decoded;
+                const { sub, username } = decoded;
 
-                if (!sub || !username || moment(exp).isAfter(new Date())) {
+                // jsonwebtoken ya comprueba exp al verificar
+                if (!sub || !username) {
                     return false;
                 }
 

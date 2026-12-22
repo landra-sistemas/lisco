@@ -104,6 +104,31 @@ describe("Server integration", () => {
         );
     });
 
+    it("passes middleware options and answers with the error status", async () => {
+        const routes = [
+            {
+                configure: () => express.Router(),
+                routes: {
+                    "/echo": {
+                        post: async (req, res) => res.json({ size: JSON.stringify(req.body).length }),
+                    },
+                },
+            },
+        ];
+
+        await withInitializedServer({ helmet: false, compression: false, cors: false, fileupload: false, json: { limit: "1kb" } }, routes, async (baseUrl) => {
+            const post = (body) => fetch(`${baseUrl}/echo`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+
+            expect((await post(JSON.stringify({ a: "x" }))).status).to.eq(200);
+
+            const tooLarge = await post(JSON.stringify({ a: "x".repeat(2048) }));
+            expect(tooLarge.status).to.eq(413);
+            expect((await tooLarge.json()).success).to.eq(false);
+
+            expect((await post("{not json")).status).to.eq(400);
+        });
+    });
+
     it("returns 404 for unknown routes", async () => {
         await withInitializedServer(
             {
