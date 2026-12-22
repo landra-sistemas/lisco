@@ -1354,7 +1354,15 @@ class KnexFilterParser {
       options.allowGlobalSearch = KnexConnector$1.allowGlobalSearch;
     }
     const parser = new fqlParser.FQLParser(options);
-    const data = parser.parse(string);
+    let data;
+    try {
+      data = parser.parse(string);
+    } catch (e) {
+      // La consulta la escribe el usuario (claves no válidas, sintaxis, límites): es un 400, no un 500
+      throw Object.assign(e, {
+        status: 400
+      });
+    }
     return new fqlParser.KnexParser(tableName).toKnex(builder, data);
   }
 
